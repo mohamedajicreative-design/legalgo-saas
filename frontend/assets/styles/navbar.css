@@ -1,0 +1,83 @@
+.main-navbar {
+  position: sticky !important;
+  top: 0;
+  z-index: 100;
+
+  backdrop-filter: blur(12px);
+
+  background: rgba(255,255,255,.92) !important;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.navbar-container {
+  width: min(1400px, calc(100% - 48px));
+
+  margin: auto;
+
+  display: flex;
+  align-items: center;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.brand img {
+  width: 180px;
+}
+
+.desktop-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.desktop-menu .v-btn {
+  font-weight: 700;
+  letter-spacing: .3px;
+}
+
+.start-btn {
+  margin-left: 10px;
+  border-radius: 12px !important;
+}
+
+.mobile-toggle {
+  display: none !important;
+}
+
+.mobile-menu-content {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+}
+
+.mobile-link {
+  padding: 14px 0;
+
+  color: #111827;
+  text-decoration: none;
+
+  font-weight: 600;
+}
+
+@media (max-width: 960px) {
+
+  .desktop-menu {
+    display: none;
+  }
+
+  .mobile-toggle {
+    display: inline-flex !important;
+  }
+
+  .brand img {
+    width: 150px;
+  }
+
+  .navbar-container {
+    width: calc(100% - 24px);
+  }
+}

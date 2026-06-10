@@ -1,0 +1,110 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: legalgo-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: legalgo
+      MYSQL_USER: legalgo
+      MYSQL_PASSWORD: legalgo_password
+      MYSQL_ROOT_PASSWORD: root_password
+    ports:
+      - "3312:3306"
+    volumes:
+      - legalgo-mysql-data:/var/lib/mysql
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+    command:
+      [
+        "mysqld",
+        "--character-set-server=utf8mb4",
+        "--collation-server=utf8mb4_unicode_ci"
+      ]
+
+  backend:
+    build:
+      context: ./backend
+    container_name: legalgo-backend
+    restart: unless-stopped
+    depends_on:
+      - mysql
+    environment:
+      NODE_ENV: development
+      APP_NAME: LegalGo
+      APP_PORT: 3001
+      APP_URL: http://localhost:3001
+      FRONTEND_URL: http://localhost:3000
+      CORS_ORIGINS: http://localhost:3000
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: legalgo
+      DB_USERNAME: legalgo
+      DB_PASSWORD: legalgo_password
+      DB_SYNCHRONIZE: "false"
+      DB_LOGGING: "false"
+      JWT_ACCESS_SECRET: legalgo_super_secure_access_secret_2026
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_SECRET: legalgo_super_secure_refresh_secret_2026
+      JWT_REFRESH_EXPIRES_IN: 7d
+      BCRYPT_ROUNDS: 12
+      PASSWORD_RESET_EXPIRES_MINUTES: 60
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_replace_me}
+      STRIPE_WEBHOOK_SECRET: dummy_webhook_secret
+      STRIPE_CURRENCY: eur
+      STRIPE_MOCK_CHECKOUT: "false"
+
+      MAIL_PROVIDER: smtp
+      MAIL_HOST: smtp.gmail.com
+      MAIL_PORT: 587
+      MAIL_SECURE: "false"
+      MAIL_USER: owayss.2015@gmail.com
+      MAIL_PASSWORD: 
+      MAIL_FROM: "LegalGo <owayss.2015@gmail.com>"
+      MAILTRAP_API_TOKEN: f0495dcbed6509cab438b2beedc23685
+      MAIL_FROM_EMAIL: hello@demomailtrap.co
+      MAIL_FROM_NAME: LegalGo
+      MAIL_ADMIN_TO: mohamed.ajicreative@gmail.com
+      MAIL_DISABLED: "false"
+
+
+      
+
+      PAPPERS_API_KEY: ""
+      UPLOAD_DIR: uploads
+      MAX_UPLOAD_SIZE_MB: 10
+      RATE_LIMIT_TTL: 60
+      RATE_LIMIT_MAX: 100
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    command: npm run start:dev
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: legalgo-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NUXT_PUBLIC_API_BASE: http://localhost:3001/api/v1
+      NUXT_PUBLIC_API_BASE_URL: http://localhost:3001/api/v1
+    ports:
+      - "3000:3000"
+    command: node .output/server/index.mjs
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    container_name: legalgo-phpmyadmin
+    restart: unless-stopped
+    depends_on:
+      - mysql
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+    ports:
+      - "8081:80"
+
+volumes:
+  legalgo-mysql-data:
