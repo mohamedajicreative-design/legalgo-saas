@@ -9,6 +9,13 @@
       <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreate">Nouveau pack</v-btn>
     </div>
 
+    <v-alert v-if="actionSuccess" type="success" variant="tonal" class="mb-4">
+      {{ actionSuccess }}
+    </v-alert>
+    <v-alert v-if="actionError" type="error" variant="tonal" class="mb-4">
+      {{ actionError }}
+    </v-alert>
+
     <v-card class="soft-panel pa-4 mb-5">
       <v-row dense>
         <v-col cols="12" md="4">
@@ -95,7 +102,8 @@
                     variant="tonal"
                     prepend-icon="mdi-delete-outline"
                     :loading="deletingId === pack.id"
-                    @click="deletePack(pack.id)"
+                    :disabled="deletingId !== null && deletingId !== pack.id"
+                    @click.stop="deletePack(pack)"
                   >
                     Supprimer
                   </v-btn>
@@ -141,15 +149,29 @@
       </v-card>
     </v-dialog>
 
-    <ConfirmDialog
-      :model-value="confirmDialog.open.value"
-      :title="confirmDialog.options.title"
-      :message="confirmDialog.options.message"
-      :confirm-text="confirmDialog.options.confirmText"
-      :cancel-text="confirmDialog.options.cancelText"
-      @confirm="confirmDialog.answer(true)"
-      @cancel="confirmDialog.answer(false)"
-    />
+    <v-dialog v-model="deleteDialog" max-width="480">
+      <v-card rounded="lg">
+        <v-card-title class="text-h6 font-weight-bold">Supprimer le pack ?</v-card-title>
+        <v-card-text>
+          <v-alert v-if="deleteError" type="error" variant="tonal" class="mb-4">
+            {{ deleteError }}
+          </v-alert>
+          <p class="text-body-2 text-medium-emphasis mb-3">
+            Voulez-vous vraiment supprimer ce pack ?
+          </p>
+          <p v-if="packToDelete" class="text-body-1 font-weight-bold mb-0">
+            {{ packToDelete.title }}
+          </p>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="deletingId !== null" @click="closeDeleteDialog">Annuler</v-btn>
+          <v-btn color="error" variant="flat" :loading="deletingId !== null" @click="confirmDeletePack">
+            Supprimer
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <v-snackbar v-model="toast.open" :color="toast.color" timeout="3500">
       {{ toast.message }}
@@ -164,11 +186,15 @@ definePageMeta({ layout: 'admin', middleware: 'admin' });
 
 const services = useServicesStore();
 await Promise.all([services.fetchAll(true), services.fetchCategories()]);
-const confirmDialog = useConfirmDialog();
 
 const dialog = ref(false);
 const saving = ref(false);
 const deletingId = ref<number | null>(null);
+const deleteDialog = ref(false);
+const packToDelete = ref<Pack | null>(null);
+const deleteError = ref('');
+const actionSuccess = ref('');
+const actionError = ref('');
 const error = ref('');
 const editingId = ref<number | null>(null);
 const toast = reactive({
@@ -332,22 +358,47 @@ const showToast = (message: string, color = 'success') => {
   toast.open = true;
 };
 
-const deletePack = async (id: number) => {
-  const ok = await confirmDialog.confirm({
-    title: 'Supprimer le pack ?',
-    message: 'Voulez-vous vraiment supprimer ce pack ?',
-    confirmText: 'Supprimer',
-  });
-  if (!ok) return;
-  deletingId.value = id;
+const deletePack = (pack: Pack) => {
+  actionSuccess.value = '';
+  actionError.value = '';
+  deleteError.value = '';
+  packToDelete.value = pack;
+  deleteDialog.value = true;
+};
+
+const closeDeleteDialog = () => {
+  if (deletingId.value !== null) return;
+  deleteDialog.value = false;
+  packToDelete.value = null;
+  deleteError.value = '';
+};
+
+const resetDeleteDialog = () => {
+  deleteDialog.value = false;
+  packToDelete.value = null;
+  deleteError.value = '';
+};
+
+const confirmDeletePack = async () => {
+  if (!packToDelete.value || deletingId.value !== null) return;
+
+  deletingId.value = packToDelete.value.id;
+  actionSuccess.value = '';
+  actionError.value = '';
+  deleteError.value = '';
   try {
-    const result = await services.deletePack(id);
-    showToast(result?.message || 'Pack supprimé avec succès.', result?.deactivated ? 'warning' : 'success');
+    const result = await services.deletePack(packToDelete.value.id);
+    const message = result?.message || 'Pack supprimé avec succès.';
+    actionSuccess.value = message;
+    showToast(message, result?.deactivated ? 'warning' : 'success');
+    resetDeleteDialog();
   } catch (err: any) {
     const message = Array.isArray(err?.data?.message)
       ? err.data.message.join(', ')
       : err?.data?.message;
-    showToast(message || 'Impossible de supprimer ce pack.', 'error');
+    deleteError.value = message || 'Impossible de supprimer ce pack.';
+    actionError.value = deleteError.value;
+    showToast(deleteError.value, 'error');
   } finally {
     deletingId.value = null;
   }
