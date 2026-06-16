@@ -89,7 +89,14 @@
                   <v-btn size="small" variant="tonal" prepend-icon="mdi-pencil-outline" @click="openEdit(service.id, pack)">
                     Modifier
                   </v-btn>
-                  <v-btn size="small" color="error" variant="tonal" prepend-icon="mdi-delete-outline" @click="deletePack(pack.id)">
+                  <v-btn
+                    size="small"
+                    color="error"
+                    variant="tonal"
+                    prepend-icon="mdi-delete-outline"
+                    :loading="deletingId === pack.id"
+                    @click="deletePack(pack.id)"
+                  >
                     Supprimer
                   </v-btn>
                 </div>
@@ -106,29 +113,31 @@
 
     <v-dialog v-model="dialog" max-width="620">
       <v-card rounded="lg">
-        <v-card-title>{{ editingId ? 'Modifier le pack' : 'Nouveau pack' }}</v-card-title>
-        <v-card-text>
-          <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
-          <v-select v-model="form.serviceId" :items="serviceItems" label="Service" variant="outlined" />
-          <v-text-field v-model="form.title" label="Titre" variant="outlined" />
-          <v-textarea v-model="form.description" label="Description" rows="3" variant="outlined" />
-          <v-row>
-            <v-col cols="12" md="6">
-              <v-text-field v-model.number="form.price" label="Prix" type="number" variant="outlined" />
-            </v-col>
-            <v-col cols="12" md="6">
-              <v-text-field v-model.number="form.delayDays" label="Délai en jours" type="number" variant="outlined" />
-            </v-col>
-          </v-row>
-          <v-text-field v-model="form.benefitsText" label="Avantages séparés par virgule" variant="outlined" />
-          <v-switch v-model="form.recommended" label="Badge recommandé" color="primary" />
-          <v-switch v-model="form.active" label="Actif" color="primary" />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="dialog = false">Annuler</v-btn>
-          <v-btn color="primary" :loading="saving" @click="savePack">Enregistrer</v-btn>
-        </v-card-actions>
+        <v-form @submit.prevent="savePack">
+          <v-card-title>{{ editingId ? 'Modifier le pack' : 'Nouveau pack' }}</v-card-title>
+          <v-card-text>
+            <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
+            <v-select v-model="form.serviceId" :items="serviceItems" label="Service" variant="outlined" />
+            <v-text-field v-model="form.title" label="Titre" variant="outlined" />
+            <v-textarea v-model="form.description" label="Description" rows="3" variant="outlined" />
+            <v-row>
+              <v-col cols="12" md="6">
+                <v-text-field v-model.number="form.price" label="Prix" type="number" variant="outlined" />
+              </v-col>
+              <v-col cols="12" md="6">
+                <v-text-field v-model.number="form.delayDays" label="Délai en jours" type="number" variant="outlined" />
+              </v-col>
+            </v-row>
+            <v-text-field v-model="form.benefitsText" label="Avantages séparés par virgule" variant="outlined" />
+            <v-switch v-model="form.recommended" label="Badge recommandé" color="primary" />
+            <v-switch v-model="form.active" label="Actif" color="primary" />
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" :disabled="saving" @click="dialog = false">Annuler</v-btn>
+            <v-btn color="primary" type="submit" :loading="saving">Enregistrer</v-btn>
+          </v-card-actions>
+        </v-form>
       </v-card>
     </v-dialog>
 
@@ -141,6 +150,10 @@
       @confirm="confirmDialog.answer(true)"
       @cancel="confirmDialog.answer(false)"
     />
+
+    <v-snackbar v-model="toast.open" :color="toast.color" timeout="3500">
+      {{ toast.message }}
+    </v-snackbar>
   </div>
 </template>
 
@@ -155,8 +168,14 @@ const confirmDialog = useConfirmDialog();
 
 const dialog = ref(false);
 const saving = ref(false);
+const deletingId = ref<number | null>(null);
 const error = ref('');
 const editingId = ref<number | null>(null);
+const toast = reactive({
+  open: false,
+  message: '',
+  color: 'success',
+});
 const filters = reactive({
   categoryId: 'all',
   serviceId: 'all',
@@ -261,8 +280,8 @@ const openEdit = (serviceId: number, pack: Pack) => {
 
 const packPayload = () => ({
   serviceId: Number(form.serviceId),
-  title: form.title,
-  description: form.description,
+  title: form.title.trim(),
+  description: form.description.trim(),
   price: Number(form.price),
   delayDays: Number(form.delayDays),
   benefits: form.benefitsText.split(',').map((item) => item.trim()).filter(Boolean),
@@ -270,35 +289,68 @@ const packPayload = () => ({
   active: form.active,
 });
 
+const validatePackForm = () => {
+  if (!form.serviceId) return 'Veuillez choisir un service.';
+  if (!form.title.trim()) return 'Le titre du pack est obligatoire.';
+  if (Number(form.price) <= 0) return 'Le prix doit être supérieur à 0.';
+  if (!Number.isInteger(Number(form.delayDays)) || Number(form.delayDays) < 1) {
+    return 'Le délai doit être un nombre de jours supérieur ou égal à 1.';
+  }
+  return '';
+};
+
 const savePack = async () => {
-  const ok = await confirmDialog.confirm({
-    message: editingId.value ? 'Confirmer la modification de ce pack ?' : 'Confirmer la création de ce pack ?',
-  });
-  if (!ok) return;
   error.value = '';
+  const validationError = validatePackForm();
+  if (validationError) {
+    error.value = validationError;
+    return;
+  }
+
   saving.value = true;
   try {
     if (editingId.value) {
       await services.updatePack(editingId.value, packPayload());
+      showToast('Pack modifié avec succès.');
     } else {
       await services.createPack(packPayload() as any);
+      showToast('Pack créé avec succès.');
     }
     dialog.value = false;
   } catch (err: any) {
-    error.value = err?.data?.message || 'Impossible d’enregistrer le pack.';
+    error.value = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message || 'Impossible d’enregistrer le pack.';
   } finally {
     saving.value = false;
   }
 };
 
+const showToast = (message: string, color = 'success') => {
+  toast.message = message;
+  toast.color = color;
+  toast.open = true;
+};
+
 const deletePack = async (id: number) => {
   const ok = await confirmDialog.confirm({
     title: 'Supprimer le pack ?',
-    message: 'Confirmer la suppression de ce pack ?',
+    message: 'Voulez-vous vraiment supprimer ce pack ?',
     confirmText: 'Supprimer',
   });
   if (!ok) return;
-  await services.deletePack(id);
+  deletingId.value = id;
+  try {
+    const result = await services.deletePack(id);
+    showToast(result?.message || 'Pack supprimé avec succès.', result?.deactivated ? 'warning' : 'success');
+  } catch (err: any) {
+    const message = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message;
+    showToast(message || 'Impossible de supprimer ce pack.', 'error');
+  } finally {
+    deletingId.value = null;
+  }
 };
 </script>
 

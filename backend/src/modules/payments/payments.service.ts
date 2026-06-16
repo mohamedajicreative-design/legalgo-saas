@@ -44,12 +44,25 @@ export class PaymentsService {
       throw new BadRequestException('Request is already paid');
     }
 
-    const payment = await this.paymentsRepository.save(
-      this.paymentsRepository.create({
+    let payment = await this.paymentsRepository.findOne({
+      where: {
         requestId: request.id,
-        amount: request.totalPrice,
         status: PaymentStatus.PENDING,
-      }),
+      },
+      order: { id: 'DESC' },
+    });
+
+    payment = await this.paymentsRepository.save(
+      payment
+        ? {
+            ...payment,
+            amount: request.totalPrice,
+          }
+        : this.paymentsRepository.create({
+            requestId: request.id,
+            amount: request.totalPrice,
+            status: PaymentStatus.PENDING,
+          }),
     );
 
     if (this.useMockCheckout()) {

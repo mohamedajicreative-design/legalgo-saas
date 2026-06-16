@@ -11,6 +11,7 @@ import { UpdatePackDto } from './dto/update-pack.dto';
 import { UpdateRequiredDocumentDto } from './dto/update-required-document.dto';
 import { LegalService } from './entities/legal-service.entity';
 import { Pack } from './entities/pack.entity';
+import { LegalRequest } from '../requests/entities/legal-request.entity';
 import { ServiceCategory } from './entities/service-category.entity';
 import { ServiceRequiredDocument } from './entities/service-required-document.entity';
 import { ServiceStepField } from './entities/service-step-field.entity';
@@ -31,6 +32,8 @@ export class LegalServicesService {
     private readonly packsRepository: Repository<Pack>,
     @InjectRepository(ServiceRequiredDocument)
     private readonly requiredDocumentsRepository: Repository<ServiceRequiredDocument>,
+    @InjectRepository(LegalRequest)
+    private readonly requestsRepository: Repository<LegalRequest>,
   ) {}
 
   async findPublic(category?: string) {
@@ -243,10 +246,25 @@ export class LegalServicesService {
   }
 
   async deletePack(id: number) {
-    const result = await this.packsRepository.delete(id);
-    if (!result.affected) {
+    const pack = await this.packsRepository.findOneBy({ id });
+    if (!pack) {
       throw new NotFoundException('Pack not found');
     }
+
+    const usedRequestsCount = await this.requestsRepository.count({ where: { packId: id } });
+    if (usedRequestsCount > 0) {
+      if (pack.active !== false) {
+        pack.active = false;
+        await this.packsRepository.save(pack);
+      }
+      return {
+        deleted: false,
+        deactivated: true,
+        message: 'Ce pack est utilisé dans des demandes. Il a été désactivé.',
+      };
+    }
+
+    await this.packsRepository.delete(id);
     return { deleted: true };
   }
 
