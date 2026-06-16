@@ -15,7 +15,7 @@
     </v-alert>
 
     <v-card class="soft-panel pa-5">
-      <v-form @submit.prevent="submitProfile">
+      <v-form @submit.prevent="saveProfile">
         <v-row>
           <v-col cols="12" md="6">
             <v-text-field v-model="form.email" label="Email" type="email" variant="outlined" />
@@ -67,20 +67,14 @@
         </v-row>
 
         <div class="d-flex justify-end mt-4">
-          <v-btn color="primary" type="submit" :loading="loading">Mettre à jour</v-btn>
+          <v-btn color="primary" type="button" :loading="loading" @click="saveProfile">Mettre à jour</v-btn>
         </div>
       </v-form>
     </v-card>
 
-    <ConfirmDialog
-      :model-value="confirmDialog.open.value"
-      :title="confirmDialog.options.title"
-      :message="confirmDialog.options.message"
-      :confirm-text="confirmDialog.options.confirmText"
-      :cancel-text="confirmDialog.options.cancelText"
-      @confirm="confirmDialog.answer(true)"
-      @cancel="confirmDialog.answer(false)"
-    />
+    <v-snackbar v-model="toast.open" :color="toast.color" timeout="3500">
+      {{ toast.message }}
+    </v-snackbar>
   </div>
 </template>
 
@@ -91,10 +85,14 @@ definePageMeta({ layout: 'dashboard', middleware: 'auth' });
 
 const auth = useAuthStore();
 const api = useApi();
-const confirmDialog = useConfirmDialog();
 const loading = ref(false);
 const success = ref('');
 const error = ref('');
+const toast = reactive({
+  open: false,
+  message: '',
+  color: 'success',
+});
 const userResponse = await api<ApiResponse<User>>('/users/me');
 const currentUser = ref(userResponse.data);
 const profileType = ref<ProfileType>('individual');
@@ -116,30 +114,42 @@ const company = reactive({
   address: '',
 });
 
-const currentProfile =
-  currentUser.value.profiles?.find((profile) => profile.profileType === 'company' && profile.companyProfile)
-  ?? currentUser.value.profiles?.find((profile) => profile.profileType === 'individual' && profile.individualProfile)
-  ?? currentUser.value.profiles?.[0];
-if (currentProfile?.companyProfile) {
-  profileType.value = 'company';
-  company.companyName = currentProfile.companyProfile.companyName ?? '';
-  company.legalForm = currentProfile.companyProfile.legalForm ?? '';
-  company.siren = currentProfile.companyProfile.siren ?? '';
-  company.vatNumber = currentProfile.companyProfile.vatNumber ?? '';
-  company.address = currentProfile.companyProfile.address ?? '';
-}
-if (currentProfile?.individualProfile) {
-  profileType.value = 'individual';
-  individual.civility = currentProfile.individualProfile.civility || 'Monsieur';
-  individual.firstname = currentProfile.individualProfile.firstname ?? '';
-  individual.lastname = currentProfile.individualProfile.lastname ?? '';
-}
+const applyUserToForm = (user: User) => {
+  form.email = user.email ?? '';
+  form.phone = user.phone ?? '';
 
-const submitProfile = async () => {
-  const ok = await confirmDialog.confirm({
-    message: 'Confirmer la modification de vos informations personnelles ?',
-  });
-  if (!ok) return;
+  const currentProfile =
+    user.profiles?.find((profile) => profile.profileType === 'company' && profile.companyProfile)
+    ?? user.profiles?.find((profile) => profile.profileType === 'individual' && profile.individualProfile)
+    ?? user.profiles?.[0];
+
+  if (currentProfile?.companyProfile) {
+    profileType.value = 'company';
+    company.companyName = currentProfile.companyProfile.companyName ?? '';
+    company.legalForm = currentProfile.companyProfile.legalForm ?? '';
+    company.siren = currentProfile.companyProfile.siren ?? '';
+    company.vatNumber = currentProfile.companyProfile.vatNumber ?? '';
+    company.address = currentProfile.companyProfile.address ?? '';
+  }
+
+  if (currentProfile?.individualProfile) {
+    profileType.value = 'individual';
+    individual.civility = currentProfile.individualProfile.civility || 'Monsieur';
+    individual.firstname = currentProfile.individualProfile.firstname ?? '';
+    individual.lastname = currentProfile.individualProfile.lastname ?? '';
+  }
+};
+
+applyUserToForm(currentUser.value);
+
+const showToast = (message: string, color = 'success') => {
+  toast.message = message;
+  toast.color = color;
+  toast.open = true;
+};
+
+const saveProfile = async () => {
+  if (loading.value) return;
 
   loading.value = true;
   success.value = '';
@@ -147,7 +157,10 @@ const submitProfile = async () => {
   try {
     await api('/users/me', {
       method: 'PATCH',
-      body: { email: form.email, phone: form.phone || undefined },
+      body: {
+        email: form.email.trim(),
+        phone: form.phone.trim() || null,
+      },
     });
     const updated = await api<ApiResponse<User>>('/users/me/profile', {
       method: 'PATCH',
@@ -156,26 +169,32 @@ const submitProfile = async () => {
           ? {
               profileType: 'individual',
               civility: individual.civility || 'Monsieur',
-              firstname: individual.firstname || undefined,
-              lastname: individual.lastname || undefined,
+              firstname: individual.firstname.trim(),
+              lastname: individual.lastname.trim(),
             }
           : {
               profileType: 'company',
-              companyName: company.companyName || undefined,
-              legalForm: company.legalForm || undefined,
-              siren: company.siren || undefined,
-              vatNumber: company.vatNumber || undefined,
-              address: company.address || undefined,
+              companyName: company.companyName.trim(),
+              legalForm: company.legalForm.trim(),
+              siren: company.siren.trim(),
+              vatNumber: company.vatNumber.trim(),
+              address: company.address.trim(),
             },
     });
     currentUser.value = updated.data;
+    applyUserToForm(updated.data);
     auth.user = updated.data;
     auth.persist();
     success.value = 'Vos informations ont bien été modifiées.';
+    showToast(success.value, 'success');
   } catch (err: any) {
-    error.value = err?.data?.message === 'Email already exists'
+    const message = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message;
+    error.value = message === 'Email already exists'
       ? 'Cet email est déjà utilisé par un autre compte.'
-      : err?.data?.message || 'Impossible de mettre à jour le profil.';
+      : message || 'Impossible de mettre à jour le profil.';
+    showToast(error.value, 'error');
   } finally {
     loading.value = false;
   }

@@ -1,10 +1,9 @@
 export enum RequestStatus {
   DRAFT = 'draft',
   PENDING_PAYMENT = 'pending_payment',
-  SUBMITTED = 'submitted',
+  DOCUMENTS_REQUESTED = 'documents_requested',
+  DOCUMENTS_RECEIVED = 'documents_received',
   PROCESSING = 'processing',
-  IN_REVIEW = 'in_review',
-  AWAITING_DOCUMENTS = 'awaiting_documents',
   COMPLETED = 'completed',
   REJECTED = 'rejected',
   CANCELLED = 'cancelled',

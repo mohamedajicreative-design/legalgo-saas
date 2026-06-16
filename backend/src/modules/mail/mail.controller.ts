@@ -17,7 +17,7 @@ export class MailController {
     const to =
       this.config.get<string>('mail.adminTo') ||
       this.config.get<string>('mail.fromEmail') ||
-      'admin@legalgo.test';
+      'owayss.2015@gmail.com';
     await this.mailService.sendTestEmail(to);
     return { success: true };
   }

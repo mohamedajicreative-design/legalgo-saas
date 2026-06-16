@@ -2,6 +2,7 @@
   <div>
     <h1 class="text-h4 font-weight-bold mb-6">Mes abonnements</h1>
     <v-alert v-if="success" type="success" variant="tonal" class="mb-4">{{ success }}</v-alert>
+    <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
     <v-card class="soft-panel">
       <v-table>
         <thead>
@@ -24,12 +25,32 @@
             <td>{{ subscription.request?.reference || '-' }}</td>
             <td>{{ subscription.startDate || '-' }}</td>
             <td>{{ subscription.expiresAt || subscription.endDate || subscription.renewalDate }}</td>
-            <td><v-chip size="small" color="secondary" variant="tonal">{{ statusLabel(subscription.status) }}</v-chip></td>
+            <td><v-chip size="small" :color="statusColor(subscription.status)" variant="tonal">{{ statusLabel(subscription.status) }}</v-chip></td>
             <td class="d-flex ga-2 py-2">
               <v-btn size="small" variant="tonal" prepend-icon="mdi-eye-outline" @click="selectedSubscription = subscription">
                 Voir détails
               </v-btn>
-              <v-btn size="small" color="primary" variant="tonal" prepend-icon="mdi-refresh" @click="renew(subscription)">
+              <v-tooltip
+                v-if="!canRenew(subscription)"
+                text="Le renouvellement sera disponible 30 jours avant l’expiration."
+                location="top"
+              >
+                <template #activator="{ props }">
+                  <span v-bind="props">
+                    <v-btn size="small" color="primary" variant="tonal" prepend-icon="mdi-refresh" disabled>
+                      Renouveler
+                    </v-btn>
+                  </span>
+                </template>
+              </v-tooltip>
+              <v-btn
+                v-else
+                size="small"
+                color="primary"
+                variant="tonal"
+                prepend-icon="mdi-refresh"
+                @click="renew(subscription)"
+              >
                 Renouveler
               </v-btn>
             </td>
@@ -90,6 +111,7 @@ definePageMeta({ layout: 'dashboard', middleware: 'auth' });
 const api = useApi();
 const confirmDialog = useConfirmDialog();
 const success = ref('');
+const error = ref('');
 const response = await api('/subscriptions/me') as { data: DomiciliationSubscription[] };
 const subscriptions = ref(response.data);
 const selectedSubscription = ref<DomiciliationSubscription | null>(null);
@@ -101,15 +123,25 @@ const detailsOpen = computed({
 });
 
 const renew = async (subscription: DomiciliationSubscription) => {
+  success.value = '';
+  error.value = '';
+  if (!canRenew(subscription)) {
+    error.value = 'Le renouvellement est disponible uniquement 30 jours avant l’expiration.';
+    return;
+  }
   const ok = await confirmDialog.confirm({
     message: `Confirmer le renouvellement de l’abonnement "${subscription.formula}" ?`,
   });
   if (!ok) return;
-  const result = await api(`/subscriptions/${subscription.id}/renew`, { method: 'POST' }) as { data: DomiciliationSubscription };
-  const index = subscriptions.value.findIndex((item) => item.id === subscription.id);
-  if (index >= 0) subscriptions.value[index] = result.data;
-  if (selectedSubscription.value?.id === subscription.id) selectedSubscription.value = result.data;
-  success.value = 'Renouvellement enregistré avec succès.';
+  try {
+    const result = await api(`/subscriptions/${subscription.id}/renew`, { method: 'POST' }) as { data: DomiciliationSubscription };
+    const index = subscriptions.value.findIndex((item) => item.id === subscription.id);
+    if (index >= 0) subscriptions.value[index] = result.data;
+    if (selectedSubscription.value?.id === subscription.id) selectedSubscription.value = result.data;
+    success.value = 'Renouvellement enregistré avec succès.';
+  } catch (err: any) {
+    error.value = err?.data?.message || err?.message || 'Impossible de renouveler cet abonnement pour le moment.';
+  }
 };
 
 const statusLabel = (status: string) =>
@@ -120,9 +152,32 @@ const statusLabel = (status: string) =>
     cancelled: 'Résilié',
   })[status] ?? status;
 
+const statusColor = (status: string) =>
+  ({
+    active: 'success',
+    past_due: 'warning',
+    expired: 'error',
+    cancelled: 'grey',
+  })[status] ?? 'secondary';
+
 const formatDate = (value?: string) => (value ? new Date(value).toLocaleString('fr-FR') : '-');
 const formatCurrency = (value?: string | number | null) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(Number(value ?? 0));
 const subscriptionAmount = (subscription: DomiciliationSubscription) =>
   subscription.plan?.amount ?? subscription.amount ?? subscription.monthlyPrice;
+
+const expirationValue = (subscription: DomiciliationSubscription) =>
+  subscription.expiresAt || subscription.endDate || subscription.renewalDate;
+
+const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+
+const daysUntilExpiration = (subscription: DomiciliationSubscription) => {
+  const expiration = expirationValue(subscription);
+  if (!expiration) return Number.POSITIVE_INFINITY;
+  const today = startOfDay(new Date());
+  const expirationDate = startOfDay(new Date(expiration));
+  return Math.ceil((expirationDate.getTime() - today.getTime()) / 86_400_000);
+};
+
+const canRenew = (subscription: DomiciliationSubscription) => daysUntilExpiration(subscription) <= 30;
 </script>

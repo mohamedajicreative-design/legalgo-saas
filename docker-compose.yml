@@ -47,18 +47,18 @@ services:
       JWT_REFRESH_EXPIRES_IN: 7d
       BCRYPT_ROUNDS: 12
       PASSWORD_RESET_EXPIRES_MINUTES: 60
-      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-sk_test_replace_me}
+      STRIPE_SECRET_KEY: ta_vraie_cle_stripe_test
       STRIPE_WEBHOOK_SECRET: dummy_webhook_secret
       STRIPE_CURRENCY: eur
       STRIPE_MOCK_CHECKOUT: "false"
 
       MAIL_PROVIDER: smtp
-      MAIL_HOST: smtp.gmail.com
-      MAIL_PORT: 587
-      MAIL_SECURE: "false"
-      MAIL_USER: owayss.2015@gmail.com
-      MAIL_PASSWORD: 
-      MAIL_FROM: "LegalGo <owayss.2015@gmail.com>"
+      MAIL_HOST: mail.mohamed-elhaji.site
+      MAIL_PORT: 465
+      MAIL_SECURE: "true"
+      MAIL_USER: admin@mohamed-elhaji.site
+      MAIL_PASSWORD: "xS9@a!!nm5XSjEV"
+      MAIL_FROM: "LegalGo <admin@mohamed-elhaji.site>"
       MAILTRAP_API_TOKEN: f0495dcbed6509cab438b2beedc23685
       MAIL_FROM_EMAIL: hello@demomailtrap.co
       MAIL_FROM_NAME: LegalGo

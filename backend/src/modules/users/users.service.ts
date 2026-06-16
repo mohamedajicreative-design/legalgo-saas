@@ -136,17 +136,19 @@ export class UsersService {
 
   async updateUser(id: number, dto: UpdateUserDto) {
     const user = await this.findByIdOrFail(id);
+    const email = dto.email?.trim().toLowerCase();
 
-    if (dto.email && dto.email !== user.email) {
-      const existing = await this.usersRepository.findByEmail(dto.email);
-      if (existing) {
+    if (email && email !== user.email) {
+      const existing = await this.usersRepository.findByEmail(email);
+      if (existing && Number(existing.id) !== Number(user.id)) {
         throw new ConflictException('Email already exists');
       }
-      user.email = dto.email;
+      user.email = email;
     }
 
     if (dto.phone !== undefined) {
-      user.phone = dto.phone;
+      const phone = typeof dto.phone === 'string' ? dto.phone.trim() : dto.phone;
+      user.phone = phone || null;
     }
 
     return this.usersRepository.save(user);
@@ -203,6 +205,7 @@ export class UsersService {
 
   async upsertProfile(userId: number, dto: UpdateProfileDto) {
     await this.findByIdOrFail(userId);
+    await this.deleteOtherProfileTypes(userId, dto.profileType);
 
     const profile =
       (await this.profilesRepository.findOne({
@@ -262,6 +265,27 @@ export class UsersService {
     }
 
     return this.findByIdOrFail(userId);
+  }
+
+  private async deleteOtherProfileTypes(userId: number, profileType: ProfileType) {
+    const profiles = await this.profilesRepository.find({
+      where: { userId },
+      relations: ['individualProfile', 'companyProfile', 'companyProfile.members'],
+    });
+    const profilesToDelete = profiles.filter((profile) => profile.profileType !== profileType);
+
+    for (const profile of profilesToDelete) {
+      if (profile.companyProfile?.members?.length) {
+        await this.membersRepository.remove(profile.companyProfile.members);
+      }
+      if (profile.companyProfile) {
+        await this.companyRepository.remove(profile.companyProfile);
+      }
+      if (profile.individualProfile) {
+        await this.individualRepository.remove(profile.individualProfile);
+      }
+      await this.profilesRepository.remove(profile);
+    }
   }
 
   async updateRefreshTokenHash(userId: number, refreshTokenHash: string | null) {

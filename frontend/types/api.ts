@@ -216,7 +216,7 @@ export type LegalRequest = {
   answers?: Array<{ id: number; fieldName: string; fieldValue?: string | null }>;
   payments?: Payment[];
   documents?: LegalDocument[];
-  statusHistory?: Array<{ id: number; oldStatus?: string | null; newStatus: string; createdAt: string }>;
+  statusHistory?: Array<{ id: number; oldStatus?: string | null; newStatus: string; reason?: string | null; createdAt: string }>;
   createdAt: string;
 };
 
@@ -329,4 +329,17 @@ export type DomiciliationSubscription = {
   user?: User;
   request?: LegalRequest;
   payments?: Array<{ id: number; amount: string; status: string; paidAt?: string }>;
+};
+
+export type AppNotification = {
+  id: number;
+  userId?: number | null;
+  roleTarget?: string | null;
+  requestId?: number | null;
+  type: string;
+  title: string;
+  message: string;
+  readAt?: string | null;
+  createdAt: string;
+  request?: LegalRequest | null;
 };

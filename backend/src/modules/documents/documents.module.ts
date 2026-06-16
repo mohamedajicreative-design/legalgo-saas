@@ -7,6 +7,7 @@ import { existsSync, mkdirSync } from 'fs';
 import { diskStorage } from 'multer';
 import { extname, resolve } from 'path';
 import { MailModule } from '../mail/mail.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { RequestsModule } from '../requests/requests.module';
 import { ServiceRequiredDocument } from '../legal-services/entities/service-required-document.entity';
 import { Document } from './entities/document.entity';
@@ -26,6 +27,7 @@ const allowedMimeTypes = new Set([
     TypeOrmModule.forFeature([Document, ServiceRequiredDocument]),
     RequestsModule,
     MailModule,
+    NotificationsModule,
     MulterModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

@@ -1,13 +1,13 @@
-import { IsOptional, IsPhoneNumber, IsString, MaxLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class UpdateUserDto {
   @IsOptional()
-  @IsPhoneNumber()
-  phone?: string;
+  @IsString()
+  @MaxLength(30)
+  phone?: string | null;
 
   @IsOptional()
-  @IsString()
+  @IsEmail()
   @MaxLength(191)
   email?: string;
 }
-

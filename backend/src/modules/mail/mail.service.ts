@@ -263,10 +263,12 @@ export class MailService {
   async sendSubscriptionReminder(to: string, details: { formula: string; renewalDate: string }) {
     return this.send({
       to,
-      subject: 'Rappel échéance domiciliation LegalGo',
+      subject: 'Rappel abonnement de domiciliation LegalGo',
       html: this.paragraphs([
         'Bonjour,',
-        `Votre abonnement "${details.formula}" arrive à échéance le ${details.renewalDate}.`,
+        `Votre abonnement "${details.formula}" est en retard ou expiré.`,
+        'Votre abonnement de domiciliation est en retard ou expiré.',
+        'Merci de le renouveler depuis votre espace client.',
       ]),
     });
   }

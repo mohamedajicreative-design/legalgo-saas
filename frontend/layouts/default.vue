@@ -23,24 +23,12 @@
         <!-- DESKTOP MENU -->
         <div class="desktop-menu">
           <v-btn
+            v-for="item in navItems"
+            :key="item.to"
             variant="text"
-            to="/creation-entreprise"
+            :to="item.to"
           >
-            Création
-          </v-btn>
-
-          <v-btn
-            variant="text"
-            to="/domiciliation"
-          >
-            Domiciliation
-          </v-btn>
-
-          <v-btn
-            variant="text"
-            to="/modification-statuts"
-          >
-            Modifications
+            {{ item.label }}
           </v-btn>
 
           <template v-if="auth.isAuthenticated">
@@ -53,7 +41,7 @@
 
               <v-list min-width="210">
                 <v-list-item
-                  title="Dashboard"
+                  title="Tableau de bord"
                   prepend-icon="mdi-view-dashboard-outline"
                   :to="auth.isAdmin ? '/admin' : '/dashboard'"
                 />
@@ -111,27 +99,13 @@
       <div class="mobile-menu-content">
 
         <NuxtLink
-          to="/creation-entreprise"
+          v-for="item in navItems"
+          :key="item.to"
+          :to="item.to"
           class="mobile-link"
           @click="drawer = false"
         >
-          Création
-        </NuxtLink>
-
-        <NuxtLink
-          to="/domiciliation"
-          class="mobile-link"
-          @click="drawer = false"
-        >
-          Domiciliation
-        </NuxtLink>
-
-        <NuxtLink
-          to="/modification-statuts"
-          class="mobile-link"
-          @click="drawer = false"
-        >
-          Modifications
+          {{ item.label }}
         </NuxtLink>
 
         <template v-if="auth.isAuthenticated">
@@ -140,7 +114,16 @@
             class="mobile-link"
             @click="drawer = false"
           >
-            Dashboard
+            Tableau de bord
+          </NuxtLink>
+
+          <NuxtLink
+            v-if="!auth.isAdmin"
+            to="/dashboard/requests"
+            class="mobile-link"
+            @click="drawer = false"
+          >
+            Mes demandes
           </NuxtLink>
 
           <v-btn
@@ -179,6 +162,8 @@
     <v-main>
       <slot />
     </v-main>
+
+    <FloatingPhoneButton v-if="!auth.isAdmin" />
   </v-app>
 </template>
 
@@ -186,6 +171,17 @@
 const auth = useAuthStore();
 
 const drawer = ref(false);
+const navItems = [
+  { label: 'Création', to: '/creation-entreprise' },
+  { label: 'Domiciliation', to: '/domiciliation' },
+  { label: 'Modifications', to: '/modification-statuts' },
+  { label: 'Liquidation', to: '/dissolution-liquidation' },
+  { label: 'Radiation', to: '/radiation' },
+];
+
+onMounted(() => {
+  auth.hydrate();
+});
 
 const logout = async () => {
   await auth.logout(true, '/');

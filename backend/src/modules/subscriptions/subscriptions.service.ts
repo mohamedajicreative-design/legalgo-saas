@@ -1,8 +1,10 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PaymentStatus } from '../../common/enums/payment-status.enum';
+import { SubscriptionStatus } from '../../common/enums/subscription-status.enum';
 import { MailService } from '../mail/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { UpdateSubscriptionStatusDto } from './dto/update-subscription-status.dto';
 import { DomiciliationPlan } from './entities/domiciliation-plan.entity';
@@ -30,6 +32,7 @@ export type AdminSubscriptionsQuery = {
 export class SubscriptionsService {
   constructor(
     private readonly mailService: MailService,
+    private readonly notificationsService: NotificationsService,
     @InjectRepository(DomiciliationPlan)
     private readonly plansRepository: Repository<DomiciliationPlan>,
     @InjectRepository(DomiciliationSubscription)
@@ -64,7 +67,11 @@ export class SubscriptionsService {
       });
     }
 
-    if (query.status && query.status !== 'all') {
+    if (query.status === SubscriptionStatus.OVERDUE) {
+      builder.andWhere('subscription.status IN (:...statuses)', {
+        statuses: [SubscriptionStatus.OVERDUE, SubscriptionStatus.PAST_DUE],
+      });
+    } else if (query.status && query.status !== 'all') {
       builder.andWhere('subscription.status = :status', { status: query.status });
     }
 
@@ -73,7 +80,7 @@ export class SubscriptionsService {
 
   async findMineOrFail(id: number, userId: number) {
     const subscription = await this.findByIdOrFail(id);
-    if (subscription.userId !== userId) {
+    if (Number(subscription.userId) !== Number(userId)) {
       throw new ForbiddenException('Access denied');
     }
     return subscription;
@@ -106,11 +113,21 @@ export class SubscriptionsService {
       }),
     );
     const loaded = await this.findByIdOrFail(subscription.id);
+    await this.notifySubscriptionCreated(loaded);
     if (loaded.user?.email) {
-      await this.mailService.sendSubscriptionCreated(loaded.user.email, {
-        formula: loaded.formula,
-        renewalDate: loaded.renewalDate,
-      });
+      try {
+        await this.mailService.sendSubscriptionCreated(loaded.user.email, {
+          formula: loaded.formula,
+          renewalDate: loaded.renewalDate,
+        });
+      } catch {
+        await this.notificationsService.createForAdmin({
+          requestId: loaded.requestId ?? null,
+          type: 'email_failed',
+          title: 'Erreur email',
+          message: `Impossible d’envoyer l’email de création d’abonnement à ${loaded.user.email}.`,
+        });
+      }
     }
     return loaded;
   }
@@ -162,11 +179,21 @@ export class SubscriptionsService {
 
     await this.recordPayment(subscription.id, dto.paidAmount.toFixed(2));
     const loaded = await this.findByIdOrFail(subscription.id);
+    await this.notifySubscriptionCreated(loaded);
     if (loaded.user?.email) {
-      await this.mailService.sendSubscriptionCreated(loaded.user.email, {
-        formula: loaded.formula,
-        renewalDate: loaded.renewalDate,
-      });
+      try {
+        await this.mailService.sendSubscriptionCreated(loaded.user.email, {
+          formula: loaded.formula,
+          renewalDate: loaded.renewalDate,
+        });
+      } catch {
+        await this.notificationsService.createForAdmin({
+          requestId: loaded.requestId ?? null,
+          type: 'email_failed',
+          title: 'Erreur email',
+          message: `Impossible d’envoyer l’email de création d’abonnement à ${loaded.user.email}.`,
+        });
+      }
     }
     return loaded;
   }
@@ -179,6 +206,11 @@ export class SubscriptionsService {
 
   async renew(id: number, userId?: number) {
     const subscription = userId ? await this.findMineOrFail(id, userId) : await this.findByIdOrFail(id);
+    const daysLeft = this.daysUntilRenewal(subscription);
+    if (daysLeft > 30) {
+      throw new BadRequestException('Le renouvellement est disponible uniquement 30 jours avant l’expiration.');
+    }
+
     const currentRenewal = new Date(subscription.renewalDate);
     const nextRenewal = new Date(currentRenewal);
     const planMonths = subscription.plan?.durationMonths;
@@ -198,13 +230,28 @@ export class SubscriptionsService {
 
   async sendReminder(id: number) {
     const subscription = await this.findByIdOrFail(id);
+    const reminderStatuses = [SubscriptionStatus.OVERDUE, SubscriptionStatus.PAST_DUE, SubscriptionStatus.EXPIRED];
+
+    if (!reminderStatuses.includes(subscription.status)) {
+      throw new BadRequestException('Le rappel est disponible uniquement pour les abonnements en retard ou expirés.');
+    }
+
     if (subscription.user?.email) {
       await this.mailService.sendSubscriptionReminder(subscription.user.email, {
         formula: subscription.formula,
         renewalDate: subscription.renewalDate,
       });
     }
-    return { sent: Boolean(subscription.user?.email) };
+
+    await this.notificationsService.create({
+      userId: subscription.userId,
+      requestId: subscription.requestId ?? null,
+      type: 'subscription_reminder',
+      title: 'Rappel abonnement',
+      message: 'Votre abonnement de domiciliation est en retard ou expiré. Merci de le renouveler.',
+    });
+
+    return { success: true };
   }
 
   async recordPayment(subscriptionId: number, amount: string) {
@@ -220,6 +267,22 @@ export class SubscriptionsService {
 
   private toDateOnly(value: Date) {
     return value.toISOString().slice(0, 10);
+  }
+
+  private async notifySubscriptionCreated(subscription: DomiciliationSubscription) {
+    await this.notificationsService.create({
+      userId: subscription.userId,
+      requestId: subscription.requestId ?? null,
+      type: 'subscription_created',
+      title: 'Abonnement domiciliation créé',
+      message: `Votre abonnement ${subscription.formula} est actif jusqu’au ${subscription.renewalDate}.`,
+    });
+    await this.notificationsService.createForAdmin({
+      requestId: subscription.requestId ?? null,
+      type: 'subscription_created',
+      title: 'Abonnement domiciliation créé',
+      message: `Un abonnement ${subscription.formula} a été créé pour ${subscription.user?.email ?? 'un client'}.`,
+    });
   }
 
   private async findExistingPaidCheckoutSubscription(dto: CreatePaidDomiciliationSubscriptionInput) {
@@ -264,5 +327,16 @@ export class SubscriptionsService {
     if (billingCycle === 'two_years') return 24;
     if (billingCycle === 'year') return 12;
     return 1;
+  }
+
+  private daysUntilRenewal(subscription: DomiciliationSubscription) {
+    const expiration = subscription.expiresAt ?? subscription.endDate ?? subscription.renewalDate;
+    const today = this.startOfUtcDay(new Date());
+    const expirationDate = this.startOfUtcDay(new Date(expiration));
+    return Math.ceil((expirationDate.getTime() - today.getTime()) / 86_400_000);
+  }
+
+  private startOfUtcDay(value: Date) {
+    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
   }
 }

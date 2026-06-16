@@ -69,6 +69,21 @@
           <v-icon>mdi-calendar-sync</v-icon>
           Abonnements
         </NuxtLink>
+
+        <NuxtLink
+          to="/admin/notifications"
+          class="menu-item"
+        >
+          <div class="menu-content">
+            <div class="menu-left">
+              <v-icon>mdi-bell-outline</v-icon>
+              Notifications
+            </div>
+            <v-chip v-if="notifications.unreadCount" size="x-small" color="error">
+              {{ notifications.unreadCount }}
+            </v-chip>
+          </div>
+        </NuxtLink>
       </nav>
 
       <!-- USER -->
@@ -164,6 +179,7 @@
       <v-card rounded="lg">
         <v-card-title>Profil administrateur</v-card-title>
         <v-card-text>
+          <v-form id="admin-profile-form" @submit.prevent="saveAdminProfile">
           <v-alert v-if="profileSuccess" type="success" variant="tonal" class="mb-4">
             Profil mis à jour.
           </v-alert>
@@ -194,11 +210,19 @@
               />
             </v-col>
           </v-row>
+          </v-form>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="profileDialog = false">Fermer</v-btn>
-          <v-btn color="primary" :loading="profileLoading" @click="saveProfile">Enregistrer</v-btn>
+          <v-btn variant="text" :disabled="profileLoading" @click="profileDialog = false">Fermer</v-btn>
+          <v-btn
+            color="primary"
+            type="submit"
+            form="admin-profile-form"
+            :loading="profileLoading"
+          >
+            Enregistrer
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -217,6 +241,7 @@
 
 <script setup lang="ts">
 const auth = useAuthStore();
+const notifications = useNotificationsStore();
 const profileDialog = ref(false);
 const confirmDialog = useConfirmDialog();
 const profileLoading = ref(false);
@@ -230,6 +255,8 @@ const profileForm = reactive({
   password: '',
 });
 
+await notifications.fetchNotifications('admin');
+
 const initials = computed(() => {
   const email = auth.user?.email || 'AD';
   return email.substring(0, 2).toUpperCase();
@@ -240,6 +267,9 @@ const logout = async () => {
 };
 
 const openProfile = () => {
+  const profile = auth.user?.profiles?.find((item) => item.profileType === 'individual' && item.individualProfile);
+  profileForm.firstname = profile?.individualProfile?.firstname ?? '';
+  profileForm.lastname = profile?.individualProfile?.lastname ?? '';
   profileForm.email = auth.user?.email ?? '';
   profileForm.phone = auth.user?.phone ?? '';
   profileForm.password = '';
@@ -248,33 +278,38 @@ const openProfile = () => {
   profileDialog.value = true;
 };
 
-const saveProfile = async () => {
-  const ok = await confirmDialog.confirm({
-    message: 'Confirmer la modification du profil administrateur ?',
-  });
-  if (!ok) return;
+const saveAdminProfile = async () => {
+  if (profileLoading.value) return;
+
   profileLoading.value = true;
   profileSuccess.value = false;
   profileError.value = '';
+
+  const password = profileForm.password.trim();
+
   try {
     const api = useApi();
     const response = await api('/admin/profile', {
       method: 'PUT',
       body: {
-        firstname: profileForm.firstname || undefined,
-        lastname: profileForm.lastname || undefined,
-        email: profileForm.email || undefined,
-        phone: profileForm.phone || undefined,
-        password: profileForm.password || undefined,
+        firstname: profileForm.firstname.trim(),
+        lastname: profileForm.lastname.trim(),
+        email: profileForm.email.trim(),
+        phone: profileForm.phone.trim() || null,
+        ...(password ? { password } : {}),
       },
     }) as { data: typeof auth.user };
     if (response.data) {
       auth.user = response.data;
       auth.persist();
+      profileForm.password = '';
     }
     profileSuccess.value = true;
   } catch (err: any) {
-    profileError.value = err?.data?.message || 'Impossible de mettre à jour le profil.';
+    const message = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message;
+    profileError.value = message || 'Impossible de mettre à jour le profil.';
   } finally {
     profileLoading.value = false;
   }

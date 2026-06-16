@@ -14,6 +14,7 @@ import { CompaniesModule } from './modules/companies/companies.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { LegalServicesModule } from './modules/legal-services/legal-services.module';
 import { MailModule } from './modules/mail/mail.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { RequestsModule } from './modules/requests/requests.module';
 import { StatsModule } from './modules/stats/stats.module';
@@ -49,6 +50,7 @@ import { UsersModule } from './modules/users/users.module';
     SubscriptionsModule,
     DocumentsModule,
     MailModule,
+    NotificationsModule,
     StatsModule,
   ],
   providers: [

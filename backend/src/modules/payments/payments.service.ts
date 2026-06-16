@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import bcrypt from 'bcrypt';
@@ -9,6 +9,7 @@ import { PaymentStatus } from '../../common/enums/payment-status.enum';
 import { ProfileType } from '../../common/enums/profile-type.enum';
 import { UserRole } from '../../common/enums/user-role.enum';
 import { MailService } from '../mail/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { RequestsService } from '../requests/requests.service';
 import { DomiciliationPlan } from '../subscriptions/entities/domiciliation-plan.entity';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
@@ -21,6 +22,7 @@ type CheckoutDomiciliationSubscription = NonNullable<CreateDynamicCheckoutDto['d
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
   private readonly stripe: Stripe;
 
   constructor(
@@ -28,6 +30,7 @@ export class PaymentsService {
     private readonly requestsService: RequestsService,
     private readonly usersService: UsersService,
     private readonly mailService: MailService,
+    private readonly notificationsService: NotificationsService,
     private readonly subscriptionsService: SubscriptionsService,
     @InjectRepository(Payment)
     private readonly paymentsRepository: Repository<Payment>,
@@ -101,11 +104,15 @@ export class PaymentsService {
   }
 
   async createDynamicCheckout(dto: CreateDynamicCheckoutDto) {
+    try {
     const serviceId = dto.serviceId ?? dto.service_id;
     const packId = dto.packId ?? dto.pack_id;
     const customerEmail = dto.customer?.email ?? dto.customerEmail ?? dto.customer_email;
     const customerPhone = dto.customer?.phone ?? dto.customerPhone ?? dto.customer_phone;
     const standaloneDomiciliation = this.isStandaloneDomiciliationCheckout(dto);
+    this.logger.log(
+      `Checkout payload received serviceId=${serviceId ?? 'none'} serviceSlug=${dto.serviceSlug ?? 'none'} packId=${packId ?? 'none'} customerEmail=${customerEmail ?? 'none'} contextRoute=${dto.contextRoute ?? dto.context_route ?? dto.context?.route ?? 'none'} answers=${Object.keys(dto.answers ?? {}).length}`,
+    );
 
     if ((!standaloneDomiciliation && ((!serviceId && !dto.serviceSlug) || !packId)) || !customerEmail || !dto.customer?.profileType) {
       throw new BadRequestException('Missing checkout data');
@@ -135,6 +142,7 @@ export class PaymentsService {
       contactFullname: dto.customer.contactFullname,
       members: dto.customer.members,
     });
+    this.logger.log(`Checkout client ready userId=${client.user.id} created=${client.created}`);
 
     if (standaloneDomiciliation) {
       const reset = await this.createPasswordResetForUser(client.user.id);
@@ -167,10 +175,14 @@ export class PaymentsService {
       customerLastname: dto.customer?.lastname,
       contextRoute: dto.contextRoute ?? dto.context_route ?? dto.context?.route ?? dto.serviceSlug ?? null,
     });
+    this.logger.log(
+      `Checkout request created requestId=${request.id} reference=${request.reference} serviceId=${request.serviceId} packId=${request.packId}`,
+    );
 
     const answers = this.enrichCheckoutAnswers(dto, request);
     if (Object.keys(answers).length) {
       await this.requestsService.saveCheckoutAnswers(request.id, answers);
+      this.logger.log(`Checkout answers saved requestId=${request.id} count=${Object.keys(answers).length}`);
     }
 
     const reset = await this.createPasswordResetForUser(client.user.id);
@@ -191,13 +203,27 @@ export class PaymentsService {
       createdAt: request.createdAt,
     });
 
-    return this.createAnonymousCheckoutSession(
+    const checkout = await this.createAnonymousCheckoutSession(
       request.id,
       customerEmail,
       dto.successUrl,
       dto.cancelUrl,
       dto.domiciliationSubscription,
     );
+    this.logger.log(`Checkout session created requestId=${request.id} sessionId=${checkout.sessionId}`);
+    return checkout;
+    } catch (error) {
+      const details = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Checkout preparation failed: ${details}`, error instanceof Error ? error.stack : undefined);
+      if (error instanceof BadRequestException || error instanceof NotFoundException) {
+        throw error;
+      }
+      throw new BadRequestException({
+        success: false,
+        message: 'Impossible de préparer le paiement.',
+        details,
+      });
+    }
   }
 
   listMine(userId: number) {
@@ -337,6 +363,12 @@ export class PaymentsService {
       await this.paymentsRepository.save(payment);
 
       const subscription = await this.createStandaloneDomiciliationSubscription(metadata, stripeSessionId);
+      await this.notificationsService.createForAdmin({
+        requestId: null,
+        type: 'payment_confirmed',
+        title: 'Paiement confirmé',
+        message: `Paiement confirmé pour un abonnement domiciliation seul.`,
+      });
       return {
         paymentStatus: payment.status,
         subscriptionStatus: subscription.status,
@@ -385,6 +417,14 @@ export class PaymentsService {
     if (payment.requestId) {
       await this.requestsService.markPaymentCancelled(payment.requestId);
     }
+    await this.notificationsService.createForAdmin({
+      requestId: payment.requestId ?? null,
+      type: 'payment_failed',
+      title: 'Paiement non finalisé',
+      message: payment.request?.reference
+        ? `Le paiement du dossier ${payment.request.reference} n’a pas été finalisé.`
+        : `Un paiement Stripe n’a pas été finalisé.`,
+    });
     return payment;
   }
 
@@ -407,10 +447,12 @@ export class PaymentsService {
         status: PaymentStatus.PENDING,
       }),
     );
+    this.logger.log(`Checkout payment created requestId=${request.id} paymentId=${payment.id} amount=${payment.amount}`);
 
     if (this.useMockCheckout()) {
       payment.stripeSessionId = `cs_test_mock_${payment.id}_${Date.now()}`;
       await this.paymentsRepository.save(payment);
+      this.logger.log(`Checkout mock session created requestId=${request.id} paymentId=${payment.id} sessionId=${payment.stripeSessionId}`);
 
       return {
         checkoutUrl: this.mockCheckoutUrl(request.id, payment.stripeSessionId),
@@ -419,7 +461,9 @@ export class PaymentsService {
       };
     }
 
-    const session = await this.stripe.checkout.sessions.create({
+    let session: Stripe.Checkout.Session;
+    try {
+      session = await this.stripe.checkout.sessions.create({
       mode: 'payment',
       payment_method_types: ['card'],
       customer_email: customerEmail,
@@ -434,10 +478,18 @@ export class PaymentsService {
         reference: request.reference,
         ...this.domiciliationMetadata(pricedSubscription),
       },
-    });
+      });
+    } catch (error) {
+      this.logger.error(
+        `Stripe session creation failed requestId=${request.id} paymentId=${payment.id}`,
+        error instanceof Error ? error.stack : JSON.stringify(error),
+      );
+      throw error;
+    }
 
     payment.stripeSessionId = session.id;
     await this.paymentsRepository.save(payment);
+    this.logger.log(`Stripe session created requestId=${request.id} paymentId=${payment.id} sessionId=${session.id}`);
 
     if (!session.url) {
       throw new BadRequestException('Stripe did not return a checkout URL');
@@ -555,7 +607,7 @@ export class PaymentsService {
     return (
       this.config.get<string>('mail.adminTo') ||
       this.config.get<string>('mail.fromEmail') ||
-      'admin@legalgo.test'
+      'owayss.2015@gmail.com'
     );
   }
 

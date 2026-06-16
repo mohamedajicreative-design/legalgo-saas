@@ -20,6 +20,9 @@ export class RequestStatusHistory {
   @Column({ name: 'changed_by', type: 'bigint', unsigned: true, nullable: true })
   changedById?: number | null;
 
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  reason?: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamp' })
   createdAt: Date;
 

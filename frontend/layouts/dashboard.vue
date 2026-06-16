@@ -48,6 +48,18 @@
           Mes documents
         </NuxtLink>
 
+        <NuxtLink to="/dashboard/notifications" class="menu-item" @click="drawer = false">
+          <div class="menu-content">
+            <div class="menu-left">
+              <v-icon>mdi-bell-outline</v-icon>
+              Notifications
+            </div>
+            <v-chip v-if="notifications.unreadCount" size="x-small" color="error">
+              {{ notifications.unreadCount }}
+            </v-chip>
+          </div>
+        </NuxtLink>
+
         <NuxtLink to="/dashboard/subscriptions" class="menu-item" @click="drawer = false">
           <v-icon>mdi-calendar-sync-outline</v-icon>
           Mes abonnements
@@ -113,6 +125,21 @@
         >
           <v-icon>mdi-file-document-multiple-outline</v-icon>
           Mes documents
+        </NuxtLink>
+
+        <NuxtLink
+          to="/dashboard/notifications"
+          class="menu-item"
+        >
+          <div class="menu-content">
+            <div class="menu-left">
+              <v-icon>mdi-bell-outline</v-icon>
+              Notifications
+            </div>
+            <v-chip v-if="notifications.unreadCount" size="x-small" color="error">
+              {{ notifications.unreadCount }}
+            </v-chip>
+          </div>
         </NuxtLink>
 
         <NuxtLink
@@ -202,6 +229,8 @@
         <slot />
       </div>
     </main>
+
+    <FloatingPhoneButton />
   </v-app>
 </template>
 
@@ -210,8 +239,10 @@ const drawer = ref(false);
 
 const auth = useAuthStore();
 const requests = useRequestsStore();
+const notifications = useNotificationsStore();
 
 await requests.fetchMine();
+await notifications.fetchNotifications('client');
 
 const initials = computed(() => {
   const email = auth.user?.email || 'LG';

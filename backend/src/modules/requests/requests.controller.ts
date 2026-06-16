@@ -55,6 +55,6 @@ export class RequestsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateRequestStatusDto,
   ) {
-    return this.requestsService.changeStatus(id, dto.status as RequestStatus, user.id);
+    return this.requestsService.changeStatus(id, dto.status as RequestStatus, user.id, dto.reason);
   }
 }

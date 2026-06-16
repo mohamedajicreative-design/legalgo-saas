@@ -142,21 +142,35 @@ export const legalGoApi = (api: ApiClient = useApi()) => ({
   },
 
   async updateDocumentStatus(documentId: number, payload: { status: string; rejectionReason?: string }) {
-    return unwrap(
-      await api<ApiResponse<LegalDocument>>(`/admin/documents/${documentId}/status`, {
+    const url = `/admin/documents/${documentId}/status`;
+    console.log('[legalGoApi] PATCH', url, payload);
+    try {
+      const response = await api<ApiResponse<LegalDocument>>(url, {
         method: 'PATCH',
         body: payload,
-      }),
-    );
+      });
+      console.log('[legalGoApi] document status response', response);
+      return unwrap(response);
+    } catch (error) {
+      console.error('[legalGoApi] document status error', error);
+      throw error;
+    }
   },
 
   async requestDocument(requestId: number, payload: { title: string; type: string; message: string }) {
-    return unwrap(
-      await api<ApiResponse<LegalDocument>>(`/admin/requests/${requestId}/documents/request`, {
+    const url = `/admin/requests/${requestId}/documents/request`;
+    console.log('[legalGoApi] POST', url, payload);
+    try {
+      const response = await api<ApiResponse<LegalDocument>>(url, {
         method: 'POST',
         body: payload,
-      }),
-    );
+      });
+      console.log('[legalGoApi] request document response', response);
+      return unwrap(response);
+    } catch (error) {
+      console.error('[legalGoApi] request document error', error);
+      throw error;
+    }
   },
 
   async deleteDocument(documentId: number) {

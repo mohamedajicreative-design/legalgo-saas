@@ -10,6 +10,9 @@
 
     <v-alert v-if="success" type="success" variant="tonal" class="mb-3">{{ success }}</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
+    <v-alert v-if="isFinalRequest" type="info" variant="tonal" class="mb-3">
+      Ce dossier est clôturé. Les documents ne peuvent plus être modifiés.
+    </v-alert>
     <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-3" rounded />
 
     <div v-if="!loading && requiredDocuments.length" class="required-documents">
@@ -36,6 +39,7 @@
 
           <div class="document-card__actions">
             <v-file-input
+              v-if="canUpload"
               v-model="requiredUploadFiles[item.required.id]"
               :label="item.document?.originalName || 'Ajouter un fichier'"
               accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
@@ -46,6 +50,7 @@
               hide-details
             />
             <v-btn
+              v-if="canUpload"
               color="primary"
               variant="tonal"
               prepend-icon="mdi-upload"
@@ -63,8 +68,20 @@
               Télécharger
             </v-btn>
             <template v-if="admin && item.document">
-              <v-btn icon="mdi-check" variant="text" title="Valider" @click="setStatus(item.document, 'validated')" />
-              <v-btn icon="mdi-close" variant="text" title="Rejeter" @click="openReject(item.document)" />
+              <v-btn
+                icon="mdi-check"
+                variant="text"
+                title="Valider"
+                :disabled="!canModerateDocument(item.document)"
+                @click="validateDocument(item.document)"
+              />
+              <v-btn
+                icon="mdi-close"
+                variant="text"
+                title="Rejeter"
+                :disabled="!canModerateDocument(item.document)"
+                @click="openReject(item.document)"
+              />
             </template>
           </div>
         </div>
@@ -91,6 +108,29 @@
         </template>
         <template #append>
           <div class="d-flex ga-2 flex-wrap justify-end">
+            <template v-if="canUpload && document.status !== 'validated'">
+              <v-file-input
+                v-model="requestedUploadFiles[document.id]"
+                :label="document.status === 'rejected' ? 'Renvoyer' : 'Uploader'"
+                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+                density="compact"
+                variant="outlined"
+                prepend-icon=""
+                prepend-inner-icon="mdi-paperclip"
+                hide-details
+                class="requested-upload-input"
+              />
+              <v-btn
+                size="small"
+                color="primary"
+                variant="tonal"
+                prepend-icon="mdi-upload"
+                :loading="uploadingRequestedId === String(document.id)"
+                @click="uploadRequested(document)"
+              >
+                {{ document.status === 'rejected' ? 'Renvoyer' : 'Uploader' }}
+              </v-btn>
+            </template>
             <v-btn
               v-if="document.file"
               size="small"
@@ -100,8 +140,22 @@
               @click="download(document)"
             />
             <template v-if="admin">
-              <v-btn size="small" icon="mdi-check" variant="text" title="Valider" @click="setStatus(document, 'validated')" />
-              <v-btn size="small" icon="mdi-close" variant="text" title="Rejeter" @click="openReject(document)" />
+              <v-btn
+                size="small"
+                icon="mdi-check"
+                variant="text"
+                title="Valider"
+                :disabled="!canModerateDocument(document)"
+                @click="validateDocument(document)"
+              />
+              <v-btn
+                size="small"
+                icon="mdi-close"
+                variant="text"
+                title="Rejeter"
+                :disabled="!canModerateDocument(document)"
+                @click="openReject(document)"
+              />
               <v-btn size="small" icon="mdi-delete-outline" variant="text" title="Supprimer" @click="remove(document)" />
             </template>
           </div>
@@ -111,35 +165,6 @@
     <v-alert v-if="!loading && !requiredDocuments.length && !unmatchedDocuments.length" type="info" variant="tonal" class="mb-4">
       Aucun document n’est requis pour ce dossier.
     </v-alert>
-
-    <v-divider class="my-4" />
-
-    <h4 class="text-subtitle-2 font-weight-bold mb-3">Document complémentaire</h4>
-
-    <v-row>
-      <v-col cols="12" md="4">
-        <v-text-field v-model="uploadForm.title" label="Titre du document" density="comfortable" variant="outlined" />
-      </v-col>
-      <v-col cols="12" md="3">
-        <v-text-field v-model="uploadForm.type" label="Type" density="comfortable" variant="outlined" />
-      </v-col>
-      <v-col cols="12" md="5">
-        <v-file-input
-          v-model="uploadForm.file"
-          label="Ajouter un fichier"
-          accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
-          density="comfortable"
-          prepend-icon=""
-          prepend-inner-icon="mdi-paperclip"
-          variant="outlined"
-        />
-      </v-col>
-      <v-col cols="12" class="d-flex justify-end">
-        <v-btn color="primary" :loading="uploading" prepend-icon="mdi-upload" @click="upload">
-          Ajouter document
-        </v-btn>
-      </v-col>
-    </v-row>
 
     <template v-if="admin">
       <v-divider class="my-4" />
@@ -194,6 +219,7 @@ import type { DocumentStatus, LegalDocument, ServiceRequiredDocument } from '~/t
 const props = defineProps<{
   requestId: number | string;
   serviceId?: number | string;
+  requestStatus?: string;
   documents?: LegalDocument[];
   requiredDocuments?: ServiceRequiredDocument[];
   admin?: boolean;
@@ -236,27 +262,27 @@ function statusColor(status: DocumentStatus | 'missing') {
 const api = legalGoApi();
 const confirmDialog = useConfirmDialog();
 const loading = ref(false);
-const uploading = ref(false);
 const success = ref('');
 const error = ref('');
 const localDocuments = ref<LegalDocument[]>(props.documents ?? []);
 const requiredDocuments = ref<ServiceRequiredDocument[]>(normalizeRequiredDocuments(props.requiredDocuments));
 const requiredUploadFiles = reactive<Record<string, File | File[] | null>>({});
+const requestedUploadFiles = reactive<Record<string, File | File[] | null>>({});
 const uploadingRequiredId = ref<string | null>(null);
+const uploadingRequestedId = ref<string | null>(null);
 const rejectDialog = ref(false);
 const rejectReason = ref('');
 const rejectTarget = ref<LegalDocument | null>(null);
 
-const uploadForm = reactive<{ title: string; type: string; file: File | File[] | null }>({
-  title: '',
-  type: '',
-  file: null,
-});
 const requestForm = reactive({
   title: '',
   type: '',
   message: '',
 });
+
+const finalRequestStatuses = new Set(['completed', 'rejected', 'cancelled']);
+const isFinalRequest = computed(() => Boolean(props.requestStatus && finalRequestStatuses.has(props.requestStatus)));
+const canUpload = computed(() => !props.admin && !isFinalRequest.value);
 
 async function loadRequiredDocuments() {
   const initialRequiredDocuments = normalizeRequiredDocuments(props.requiredDocuments);
@@ -329,8 +355,23 @@ const unmatchedDocuments = computed(() =>
   localDocuments.value.filter((document) => !document.serviceRequiredDocumentId),
 );
 
+const canModerateDocument = (document?: LegalDocument | null) => document?.status === 'sent';
+
+const replaceLocalDocument = (updatedDocument: LegalDocument) => {
+  const nextDocuments = [...localDocuments.value];
+  const index = nextDocuments.findIndex((document) => sameId(document.id, updatedDocument.id));
+  if (index >= 0) {
+    nextDocuments[index] = updatedDocument;
+  } else {
+    nextDocuments.unshift(updatedDocument);
+  }
+  localDocuments.value = nextDocuments;
+  emit('updated', nextDocuments);
+};
+
 const reload = async () => {
   loading.value = true;
+  error.value = '';
   try {
     const payload = await api.getRequestDocuments(props.requestId);
     localDocuments.value = payload.documents;
@@ -338,45 +379,19 @@ const reload = async () => {
       requiredDocuments.value = normalizeRequiredDocuments(payload.requiredDocuments);
     }
     emit('updated', payload.documents);
+  } catch (err: any) {
+    console.error('[DocumentsPanel] reload error', err);
+    error.value = err?.data?.message || 'Impossible d’actualiser les documents.';
   } finally {
     loading.value = false;
   }
 };
 
-const upload = async () => {
-  const file = Array.isArray(uploadForm.file) ? uploadForm.file[0] : uploadForm.file;
-  if (!uploadForm.title || !uploadForm.type || !file) {
-    error.value = 'Titre, type et fichier sont obligatoires.';
+const uploadRequired = async (requiredDocument: ServiceRequiredDocument) => {
+  if (!canUpload.value) {
+    error.value = 'Ce dossier est clôturé. Les documents ne peuvent plus être modifiés.';
     return;
   }
-  const ok = await confirmDialog.confirm({
-    message: 'Confirmer l’ajout de ce document ?',
-  });
-  if (!ok) return;
-
-  uploading.value = true;
-  error.value = '';
-  success.value = '';
-  try {
-    const formData = new FormData();
-    formData.append('requestId', String(props.requestId));
-    formData.append('title', uploadForm.title);
-    formData.append('type', uploadForm.type);
-    formData.append('file', file);
-    await api.uploadDocument(formData);
-    uploadForm.title = '';
-    uploadForm.type = '';
-    uploadForm.file = null;
-    success.value = 'Document ajouté avec succès.';
-    await reload();
-  } catch (err: any) {
-    error.value = err?.data?.message || 'Impossible d’ajouter le document.';
-  } finally {
-    uploading.value = false;
-  }
-};
-
-const uploadRequired = async (requiredDocument: ServiceRequiredDocument) => {
   const requiredDocumentKey = String(requiredDocument.id);
   const value = requiredUploadFiles[requiredDocumentKey];
   const file = Array.isArray(value) ? value[0] : value;
@@ -406,18 +421,79 @@ const uploadRequired = async (requiredDocument: ServiceRequiredDocument) => {
   }
 };
 
+const uploadRequested = async (document: LegalDocument) => {
+  if (!canUpload.value) {
+    error.value = 'Ce dossier est clôturé. Les documents ne peuvent plus être modifiés.';
+    return;
+  }
+  const documentKey = String(document.id);
+  const value = requestedUploadFiles[documentKey];
+  const file = Array.isArray(value) ? value[0] : value;
+  if (!file) {
+    error.value = 'Veuillez sélectionner un fichier.';
+    return;
+  }
+
+  uploadingRequestedId.value = documentKey;
+  error.value = '';
+  success.value = '';
+  try {
+    const formData = new FormData();
+    formData.append('requestId', String(props.requestId));
+    formData.append('title', document.title);
+    formData.append('type', document.type);
+    formData.append('file', file);
+    await api.uploadDocument(formData);
+    requestedUploadFiles[documentKey] = null;
+    success.value = document.status === 'rejected' ? 'Document renvoyé avec succès.' : 'Document envoyé avec succès.';
+    await reload();
+  } catch (err: any) {
+    console.error('[DocumentsPanel] requested upload error', err);
+    error.value = err?.data?.message || 'Impossible d’envoyer le document.';
+  } finally {
+    uploadingRequestedId.value = null;
+  }
+};
+
 const download = async (document: LegalDocument) => {
   await api.downloadDocument(document);
 };
 
+const validateDocument = async (document: LegalDocument) => {
+  console.log('[DocumentsPanel] validate document click', document);
+  await setStatus(document, 'validated');
+};
+
 const setStatus = async (document: LegalDocument, status: DocumentStatus, rejectionReason?: string) => {
-  const ok = await confirmDialog.confirm({
-    message: `Êtes-vous sûr de vouloir passer ce document en "${statusLabel(status)}" ?`,
+  console.log('[DocumentsPanel] status click', { document, status, rejectionReason });
+  if (status === 'rejected' && !rejectionReason?.trim()) {
+    error.value = 'Le motif du rejet est obligatoire.';
+    return false;
+  }
+  error.value = '';
+  success.value = '';
+  const payload = {
+    status,
+    ...(status === 'rejected' ? { rejectionReason: rejectionReason?.trim() } : {}),
+  };
+  console.log('[DocumentsPanel] PATCH /api/v1/admin/documents/:id/status payload', {
+    documentId: document.id,
+    payload,
   });
-  if (!ok) return;
-  await api.updateDocumentStatus(document.id, { status, rejectionReason });
-  success.value = 'Statut du document mis à jour.';
-  await reload();
+  try {
+    const response = await api.updateDocumentStatus(document.id, payload);
+    console.log('[DocumentsPanel] status response', response);
+    replaceLocalDocument(response);
+    success.value =
+      status === 'validated'
+        ? 'Document validé. Le client a été notifié.'
+        : 'Document rejeté. Le client a été notifié.';
+    return true;
+  } catch (err: any) {
+    console.error('[DocumentsPanel] status error', err);
+    error.value = err?.data?.message || 'Impossible de mettre à jour le statut du document.';
+    return false;
+  }
 };
 
 const openReject = (document: LegalDocument) => {
@@ -428,8 +504,17 @@ const openReject = (document: LegalDocument) => {
 
 const confirmReject = async () => {
   if (!rejectTarget.value) return;
-  rejectDialog.value = false;
-  await setStatus(rejectTarget.value, 'rejected', rejectReason.value || undefined);
+  const reason = rejectReason.value.trim();
+  if (!reason) {
+    error.value = 'Le motif du rejet est obligatoire.';
+    return;
+  }
+  const updated = await setStatus(rejectTarget.value, 'rejected', reason);
+  if (updated) {
+    rejectDialog.value = false;
+    rejectTarget.value = null;
+    rejectReason.value = '';
+  }
 };
 
 const remove = async (document: LegalDocument) => {
@@ -445,20 +530,33 @@ const remove = async (document: LegalDocument) => {
 };
 
 const requestMissing = async () => {
-  if (!requestForm.title || !requestForm.type || !requestForm.message) {
+  const payload = {
+    title: requestForm.title.trim(),
+    type: requestForm.type.trim(),
+    message: requestForm.message.trim(),
+  };
+  console.log('[DocumentsPanel] request missing click', payload);
+  if (!payload.title || !payload.type || !payload.message) {
     error.value = 'Titre, type et message sont obligatoires.';
     return;
   }
   const ok = await confirmDialog.confirm({
-    message: `Demander le document "${requestForm.title}" au client ?`,
+    message: `Demander le document "${payload.title}" au client ?`,
   });
   if (!ok) return;
-  await api.requestDocument(props.requestId, { ...requestForm });
-  requestForm.title = '';
-  requestForm.type = '';
-  requestForm.message = '';
-  success.value = 'Demande de document envoyée.';
-  await reload();
+  error.value = '';
+  success.value = '';
+  try {
+    await api.requestDocument(props.requestId, payload);
+    requestForm.title = '';
+    requestForm.type = '';
+    requestForm.message = '';
+    success.value = 'Demande de document envoyée.';
+    await reload();
+  } catch (err: any) {
+    console.error('[DocumentsPanel] request missing error', err);
+    error.value = err?.data?.message || 'Impossible de demander ce document.';
+  }
 };
 
 </script>
@@ -533,6 +631,11 @@ const requestMissing = async () => {
 .document-card__actions :deep(.v-input) {
   min-width: min(100%, 280px);
   flex: 1 1 280px;
+}
+
+.requested-upload-input {
+  min-width: min(100%, 220px);
+  max-width: 280px;
 }
 
 @media (max-width: 720px) {

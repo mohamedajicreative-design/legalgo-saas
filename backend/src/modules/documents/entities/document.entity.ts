@@ -39,6 +39,12 @@ export class Document {
   @Column({ name: 'requested_message', type: 'varchar', length: 500, nullable: true })
   requestedMessage?: string | null;
 
+  @Column({ name: 'requested_by_admin', type: 'boolean', default: false })
+  requestedByAdmin: boolean;
+
+  @Column({ name: 'requested_at', type: 'timestamp', nullable: true })
+  requestedAt?: Date | null;
+
   @Column({ name: 'uploaded_by_id', type: 'bigint', unsigned: true, nullable: true })
   uploadedById?: number | null;
 

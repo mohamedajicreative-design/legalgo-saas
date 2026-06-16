@@ -24,6 +24,7 @@
             <DocumentsPanel
               :request-id="request.id"
               :service-id="request.service?.id"
+              :request-status="request.status"
               :required-documents="request.service?.requiredDocuments"
               :documents="request.documents"
               @updated="request.documents = $event"

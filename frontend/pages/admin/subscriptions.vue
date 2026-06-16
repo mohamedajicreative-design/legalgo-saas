@@ -49,17 +49,13 @@
             <td>{{ subscription.startDate || '-' }}</td>
             <td>{{ subscription.expiresAt || subscription.endDate || subscription.renewalDate }}</td>
             <td>
-              <v-select
-                :model-value="subscription.status"
-                :items="statusOptions"
-                item-title="label"
-                item-value="value"
-                density="compact"
-                hide-details
-                variant="outlined"
-                style="min-width: 150px"
-                @update:model-value="updateStatus(subscription, String($event))"
-              />
+              <v-chip
+                :color="statusColor(subscription.status)"
+                size="small"
+                variant="tonal"
+              >
+                {{ statusLabel(subscription.status) }}
+              </v-chip>
             </td>
             <td>
               <div class="d-flex ga-2">
@@ -68,9 +64,25 @@
                     <v-btn v-bind="props" size="small" icon="mdi-eye-outline" variant="text" @click="selectedSubscription = subscription" />
                   </template>
                 </v-tooltip>
-                <v-btn size="small" variant="text" prepend-icon="mdi-email-outline" @click="sendReminder(subscription)">
-                  Rappel
-                </v-btn>
+                <v-tooltip
+                  :text="canSendReminder(subscription) ? 'Envoyer un rappel' : 'Rappel disponible uniquement pour les abonnements en retard ou expirés.'"
+                  location="top"
+                >
+                  <template #activator="{ props }">
+                    <span v-bind="props">
+                      <v-btn
+                        size="small"
+                        variant="text"
+                        prepend-icon="mdi-email-outline"
+                        :loading="reminderLoadingId === subscription.id"
+                        :disabled="!canSendReminder(subscription)"
+                        @click="sendReminder(subscription)"
+                      >
+                        Rappel
+                      </v-btn>
+                    </span>
+                  </template>
+                </v-tooltip>
               </div>
             </td>
           </tr>
@@ -92,7 +104,7 @@
             <v-list-item title="Service lié" :subtitle="selectedSubscription.request?.service?.title || 'Domiciliation seule'" />
             <v-list-item title="Formule" :subtitle="selectedSubscription.plan?.title || selectedSubscription.formula" />
             <v-list-item title="Montant" :subtitle="formatCurrency(subscriptionAmount(selectedSubscription))" />
-            <v-list-item title="Statut" :subtitle="selectedSubscription.status" />
+            <v-list-item title="Statut" :subtitle="statusLabel(selectedSubscription.status)" />
             <v-list-item title="Date début" :subtitle="selectedSubscription.startDate || '-'" />
             <v-list-item title="Date expiration" :subtitle="selectedSubscription.expiresAt || selectedSubscription.endDate || selectedSubscription.renewalDate" />
           </v-list>
@@ -120,6 +132,10 @@
       @confirm="confirmDialog.answer(true)"
       @cancel="confirmDialog.answer(false)"
     />
+
+    <v-snackbar v-model="toast.open" :color="toast.color" timeout="3500">
+      {{ toast.message }}
+    </v-snackbar>
   </div>
 </template>
 
@@ -129,6 +145,12 @@ definePageMeta({ layout: 'admin', middleware: 'admin' });
 const admin = useAdminStore();
 const api = useApi();
 const confirmDialog = useConfirmDialog();
+const reminderLoadingId = ref<number | string | null>(null);
+const toast = reactive({
+  open: false,
+  message: '',
+  color: 'success',
+});
 const filters = reactive({
   plan: 'all',
   status: 'all',
@@ -145,14 +167,17 @@ const statusFilterOptions = [
   { label: 'Tous les statuts', value: 'all' },
   { label: 'Actif', value: 'active' },
   { label: 'Expiré', value: 'expired' },
-  { label: 'Suspendu / en retard', value: 'past_due' },
+  { label: 'En retard', value: 'overdue' },
   { label: 'Résilié', value: 'cancelled' },
+  { label: 'En attente', value: 'pending' },
 ];
 
 await admin.fetchSubscriptions(filters);
 
 const statusOptions = [
+  { label: 'En attente', value: 'pending', color: 'blue-grey' },
   { label: 'Actif', value: 'active' },
+  { label: 'En retard', value: 'overdue' },
   { label: 'En retard', value: 'past_due' },
   { label: 'Expiré', value: 'expired' },
   { label: 'Résilié', value: 'cancelled' },
@@ -181,23 +206,26 @@ const subscriptionAmount = (subscription: typeof admin.subscriptions[number]) =>
   subscription.plan?.amount ?? subscription.amount ?? subscription.monthlyPrice;
 
 const statusLabel = (status: string) => statusOptions.find((option) => option.value === status)?.label ?? status;
+const statusColor = (status: string) => {
+  const colors: Record<string, string> = {
+    active: 'success',
+    overdue: 'deep-orange',
+    past_due: 'deep-orange',
+    expired: 'error',
+    cancelled: 'grey',
+    pending: 'blue-grey',
+  };
+  return colors[status] ?? 'grey';
+};
 
-const updateStatus = async (subscription: typeof admin.subscriptions[number], status: string) => {
-  if (subscription.status === status) return;
-  const ok = await confirmDialog.confirm({
-    message: `Confirmer le passage de cet abonnement en "${statusLabel(status)}" ?`,
-  });
-  if (!ok) {
-    await admin.fetchSubscriptions();
-    return;
-  }
-  const response = await api(`/admin/subscriptions/${subscription.id}/status`, {
-    method: 'PATCH',
-    body: { status },
-  }) as { data: typeof subscription };
-  const index = admin.subscriptions.findIndex((item) => item.id === subscription.id);
-  if (index >= 0) admin.subscriptions[index] = response.data;
-  if (selectedSubscription.value?.id === subscription.id) selectedSubscription.value = response.data;
+const canSendReminder = (subscription: typeof admin.subscriptions[number]) => (
+  ['overdue', 'past_due', 'expired'].includes(subscription.status)
+);
+
+const showToast = (message: string, color = 'success') => {
+  toast.message = message;
+  toast.color = color;
+  toast.open = true;
 };
 
 const sendReminder = async (subscription: typeof admin.subscriptions[number]) => {
@@ -205,7 +233,19 @@ const sendReminder = async (subscription: typeof admin.subscriptions[number]) =>
     message: `Envoyer un rappel d’échéance à ${subscription.user?.email || 'ce client'} ?`,
   });
   if (!ok) return;
-  await api(`/admin/subscriptions/${subscription.id}/reminder`, { method: 'POST' });
+
+  reminderLoadingId.value = subscription.id;
+  try {
+    await api(`/admin/subscriptions/${subscription.id}/reminder`, { method: 'POST' });
+    showToast('Rappel envoyé au client.', 'success');
+  } catch (err: any) {
+    const message = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message;
+    showToast(message || 'Impossible d’envoyer le rappel.', 'error');
+  } finally {
+    reminderLoadingId.value = null;
+  }
 };
 </script>
 

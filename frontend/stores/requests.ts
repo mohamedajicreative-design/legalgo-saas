@@ -81,12 +81,15 @@ export const useRequestsStore = defineStore('requests', {
       });
       return response.data.checkoutUrl;
     },
-    async updateAdminStatus(requestId: number, status: string) {
+    async updateAdminStatus(requestId: number, status: string, reason?: string) {
       const api = useApi();
+      const payload = { status, reason };
+      console.log('[RequestsStore] PATCH /admin/requests/%s/status', requestId, payload);
       const response = await api<ApiResponse<LegalRequest>>(`/admin/requests/${requestId}/status`, {
         method: 'PATCH',
-        body: { status },
+        body: payload,
       });
+      console.log('[RequestsStore] status response', response.data);
       const index = this.requests.findIndex((request) => request.id === requestId);
       if (index >= 0) this.requests[index] = response.data;
       return response.data;
