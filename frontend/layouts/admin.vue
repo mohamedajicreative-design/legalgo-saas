@@ -119,7 +119,7 @@
         </v-btn>
 
         <div class="admin-version">
-          LegalGo Admin v2.0
+          LegalGo Admin v1.0
         </div>
       </div>
     </aside>
