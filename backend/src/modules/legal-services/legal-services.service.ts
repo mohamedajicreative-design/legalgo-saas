@@ -167,7 +167,21 @@ export class LegalServicesService {
   }
 
   async delete(id: number) {
-    await this.findByIdOrFail(id);
+    const service = await this.findByIdOrFail(id);
+    const usedRequestsCount = await this.requestsRepository.count({ where: { serviceId: id } });
+
+    if (usedRequestsCount > 0) {
+      if (service.active !== false) {
+        service.active = false;
+        await this.legalServicesRepository.save(service);
+      }
+      return {
+        deleted: false,
+        deactivated: true,
+        message: 'Ce service est utilisé dans des demandes. Il a été désactivé.',
+      };
+    }
+
     await this.legalServicesRepository.delete(id);
     return { deleted: true };
   }

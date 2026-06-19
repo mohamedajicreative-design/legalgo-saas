@@ -6,6 +6,13 @@
       <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreate">Nouveau service</v-btn>
     </div>
 
+    <v-alert v-if="actionSuccess" type="success" variant="tonal" class="mb-4">
+      {{ actionSuccess }}
+    </v-alert>
+    <v-alert v-if="actionError" type="error" variant="tonal" class="mb-4">
+      {{ actionError }}
+    </v-alert>
+
     <v-row>
       <v-col v-for="service in services.services" :key="service.id" cols="12" md="6">
         <v-card class="soft-panel pa-5">
@@ -22,17 +29,25 @@
           <p class="text-body-2 mt-3">{{ service.description }}</p>
           <v-divider class="my-4" />
           <div class="d-flex align-center ga-2 flex-wrap">
-            <v-chip size="small">{{ service.steps.length }} étapes</v-chip>
-            <v-chip size="small">{{ service.packs.length }} packs</v-chip>
+            <v-chip size="small">{{ service.steps?.length || 0 }} étapes</v-chip>
+            <v-chip size="small">{{ service.packs?.length || 0 }} packs</v-chip>
             <v-chip size="small">{{ service.requiredDocuments?.length || 0 }} documents requis</v-chip>
             <v-spacer />
             <v-btn size="small" variant="tonal" prepend-icon="mdi-file-document-multiple-outline" @click="openRequiredDocuments(service)">
               Documents
             </v-btn>
-            <v-btn size="small" variant="tonal" prepend-icon="mdi-pencil-outline" @click="openEdit(service)">
+            <v-btn size="small" variant="tonal" prepend-icon="mdi-pencil-outline" @click.stop="openEdit(service)">
               Modifier
             </v-btn>
-            <v-btn size="small" color="error" variant="tonal" prepend-icon="mdi-delete-outline" @click="deleteService(service.id)">
+            <v-btn
+              size="small"
+              color="error"
+              variant="tonal"
+              prepend-icon="mdi-delete-outline"
+              :loading="deletingId === service.id"
+              :disabled="deletingId !== null && deletingId !== service.id"
+              @click.stop="deleteService(service)"
+            >
               Supprimer
             </v-btn>
           </div>
@@ -42,6 +57,7 @@
 
     <v-dialog v-model="dialog" max-width="980" scrollable>
       <v-card rounded="lg">
+        <v-form @submit.prevent="saveService">
         <v-card-title>{{ editingId ? 'Modifier le service' : 'Nouveau service' }}</v-card-title>
         <v-card-text>
           <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
@@ -132,9 +148,10 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="dialog = false">Annuler</v-btn>
-          <v-btn color="primary" :loading="saving" @click="saveService">Enregistrer</v-btn>
+          <v-btn variant="text" :disabled="saving" @click="dialog = false">Annuler</v-btn>
+          <v-btn color="primary" type="submit" :loading="saving">Enregistrer</v-btn>
         </v-card-actions>
+        </v-form>
       </v-card>
     </v-dialog>
 
@@ -208,6 +225,30 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="deleteDialog" max-width="480">
+      <v-card rounded="lg">
+        <v-card-title class="text-h6 font-weight-bold">Supprimer le service ?</v-card-title>
+        <v-card-text>
+          <v-alert v-if="deleteError" type="error" variant="tonal" class="mb-4">
+            {{ deleteError }}
+          </v-alert>
+          <p class="text-body-2 text-medium-emphasis mb-3">
+            Confirmer la suppression de ce service ?
+          </p>
+          <p v-if="serviceToDelete" class="text-body-1 font-weight-bold mb-0">
+            {{ serviceToDelete.title }}
+          </p>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="deletingId !== null" @click="closeDeleteDialog">Annuler</v-btn>
+          <v-btn color="error" variant="flat" :loading="deletingId !== null" @click="confirmDeleteService">
+            Supprimer
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <ConfirmDialog
       :model-value="confirmDialog.open.value"
       :title="confirmDialog.options.title"
@@ -233,6 +274,12 @@ const api = legalGoApi();
 
 const dialog = ref(false);
 const saving = ref(false);
+const deletingId = ref<number | null>(null);
+const deleteDialog = ref(false);
+const serviceToDelete = ref<LegalService | null>(null);
+const deleteError = ref('');
+const actionSuccess = ref('');
+const actionError = ref('');
 const error = ref('');
 const editingId = ref<number | null>(null);
 const fieldTypes: ServiceFieldType[] = ['text', 'email', 'number', 'date', 'select', 'radio', 'checkbox', 'choice_card', 'company_search', 'textarea', 'file'];
@@ -261,33 +308,48 @@ const requiredForm = reactive({
   active: true,
 });
 
+const localId = () => crypto?.randomUUID?.() ?? `local-${Date.now()}-${Math.random()}`;
+
 const openCreate = () => {
   editingId.value = null;
   Object.assign(form, { categoryId: services.categories[0]?.id ?? null, title: '', slug: '', description: '', active: true, steps: [], packs: [] });
   addStep();
   addPack();
   error.value = '';
+  actionError.value = '';
+  actionSuccess.value = '';
   dialog.value = true;
 };
 
 const openEdit = (service: LegalService) => {
-  editingId.value = service.id;
-  Object.assign(form, {
-    categoryId: service.category?.id ?? null,
-    title: service.title,
-    slug: service.slug,
-    description: service.description ?? '',
-    active: service.active,
-    steps: service.steps.map((step) => ({
-      localId: crypto.randomUUID(),
-      title: step.title,
-      stepOrder: step.stepOrder,
-      fields: step.fields.map((field) => ({ ...field, localId: crypto.randomUUID() })),
-    })),
-    packs: service.packs.map((pack) => ({ ...pack, localId: crypto.randomUUID(), price: Number(pack.price), benefitsText: pack.benefits?.join(', ') ?? '' })),
-  });
-  error.value = '';
-  dialog.value = true;
+  try {
+    editingId.value = service.id;
+    Object.assign(form, {
+      categoryId: service.category?.id ?? service.categoryId ?? services.categories[0]?.id ?? null,
+      title: service.title,
+      slug: service.slug,
+      description: service.description ?? '',
+      active: service.active,
+      steps: (service.steps ?? []).map((step) => ({
+        localId: localId(),
+        title: step.title,
+        stepOrder: step.stepOrder,
+        fields: (step.fields ?? []).map((field) => ({ ...field, localId: localId() })),
+      })),
+      packs: (service.packs ?? []).map((pack) => ({
+        ...pack,
+        localId: localId(),
+        price: Number(pack.price),
+        benefitsText: pack.benefits?.join(', ') ?? '',
+      })),
+    });
+    error.value = '';
+    actionError.value = '';
+    actionSuccess.value = '';
+    dialog.value = true;
+  } catch {
+    actionError.value = 'Impossible d’ouvrir la modification de ce service.';
+  }
 };
 
 const syncSlug = () => {
@@ -295,30 +357,30 @@ const syncSlug = () => {
   form.slug = form.title.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 };
 
-const addStep = () => form.steps.push({ localId: crypto.randomUUID(), title: '', stepOrder: form.steps.length + 1, fields: [] });
-const addField = (stepIndex: number) => form.steps[stepIndex].fields.push({ localId: crypto.randomUUID(), fieldName: '', fieldLabel: '', fieldType: 'text', required: false, sortOrder: form.steps[stepIndex].fields.length + 1 });
-const addPack = () => form.packs.push({ localId: crypto.randomUUID(), title: '', description: '', price: 0, delayDays: 1, benefitsText: '', recommended: false, active: true });
+const addStep = () => form.steps.push({ localId: localId(), title: '', stepOrder: form.steps.length + 1, fields: [] });
+const addField = (stepIndex: number) => form.steps[stepIndex].fields.push({ localId: localId(), fieldName: '', fieldLabel: '', fieldType: 'text', required: false, sortOrder: form.steps[stepIndex].fields.length + 1 });
+const addPack = () => form.packs.push({ localId: localId(), title: '', description: '', price: 0, delayDays: 1, benefitsText: '', recommended: false, active: true });
 
 const payload = () => ({
   categoryId: Number(form.categoryId),
-  title: form.title,
-  slug: form.slug,
-  description: form.description,
+  title: form.title.trim(),
+  slug: form.slug.trim(),
+  description: form.description.trim(),
   active: form.active,
   steps: form.steps.map((step) => ({
-    title: step.title,
+    title: String(step.title ?? '').trim(),
     stepOrder: Number(step.stepOrder),
-    fields: step.fields.map((field: any, index: number) => ({
-      fieldName: field.fieldName,
-      fieldLabel: field.fieldLabel,
+    fields: (step.fields ?? []).map((field: any, index: number) => ({
+      fieldName: String(field.fieldName ?? '').trim(),
+      fieldLabel: String(field.fieldLabel ?? '').trim(),
       fieldType: field.fieldType,
       required: Boolean(field.required),
       sortOrder: index + 1,
     })),
   })),
   packs: form.packs.map((pack) => ({
-    title: pack.title,
-    description: pack.description,
+    title: String(pack.title ?? '').trim(),
+    description: String(pack.description ?? '').trim(),
     price: Number(pack.price),
     delayDays: Number(pack.delayDays),
     benefits: String(pack.benefitsText || '').split(',').map((item) => item.trim()).filter(Boolean),
@@ -328,35 +390,73 @@ const payload = () => ({
 });
 
 const saveService = async () => {
-  const ok = await confirmDialog.confirm({
-    message: editingId.value ? 'Confirmer la modification de ce service ?' : 'Confirmer la création de ce service ?',
-  });
-  if (!ok) return;
   error.value = '';
+  actionError.value = '';
+  actionSuccess.value = '';
+  if (!form.categoryId || !form.title.trim() || !form.slug.trim()) {
+    error.value = 'Catégorie, titre et slug sont obligatoires.';
+    return;
+  }
   saving.value = true;
   try {
     if (editingId.value) {
       const { packs, steps, ...base } = payload();
       await services.updateService(editingId.value, base);
+      actionSuccess.value = 'Service modifié avec succès.';
     } else {
       await services.createService(payload() as any);
+      actionSuccess.value = 'Service créé avec succès.';
     }
     dialog.value = false;
   } catch (err: any) {
-    error.value = err?.data?.message || 'Impossible d’enregistrer le service.';
+    error.value = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message || 'Impossible d’enregistrer le service.';
   } finally {
     saving.value = false;
   }
 };
 
-const deleteService = async (id: number) => {
-  const ok = await confirmDialog.confirm({
-    title: 'Supprimer le service ?',
-    message: 'Confirmer la suppression de ce service ?',
-    confirmText: 'Supprimer',
-  });
-  if (!ok) return;
-  await services.deleteService(id);
+const deleteService = (service: LegalService) => {
+  actionError.value = '';
+  actionSuccess.value = '';
+  deleteError.value = '';
+  serviceToDelete.value = service;
+  deleteDialog.value = true;
+};
+
+const closeDeleteDialog = () => {
+  if (deletingId.value !== null) return;
+  deleteDialog.value = false;
+  serviceToDelete.value = null;
+  deleteError.value = '';
+};
+
+const resetDeleteDialog = () => {
+  deleteDialog.value = false;
+  serviceToDelete.value = null;
+  deleteError.value = '';
+};
+
+const confirmDeleteService = async () => {
+  if (!serviceToDelete.value || deletingId.value !== null) return;
+
+  deletingId.value = serviceToDelete.value.id;
+  actionError.value = '';
+  actionSuccess.value = '';
+  deleteError.value = '';
+  try {
+    const result = await services.deleteService(serviceToDelete.value.id);
+    actionSuccess.value = result?.message || 'Service supprimé avec succès.';
+    resetDeleteDialog();
+  } catch (err: any) {
+    deleteError.value = Array.isArray(err?.data?.message)
+      ? err.data.message.join(', ')
+      : err?.data?.message || 'Impossible de supprimer ce service.';
+    actionError.value = deleteError.value;
+  } finally {
+    deletingId.value = null;
+  }
 };
 
 const resetRequiredForm = () => {

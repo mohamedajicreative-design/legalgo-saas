@@ -47,7 +47,7 @@ services:
       JWT_REFRESH_EXPIRES_IN: 7d
       BCRYPT_ROUNDS: 12
       PASSWORD_RESET_EXPIRES_MINUTES: 60
-      STRIPE_SECRET_KEY: ta_vraie_cle_stripe_test
+      STRIPE_SECRET_KEY: sk_test_xxxxxxxxxxxxxxxxxxxxx
       STRIPE_WEBHOOK_SECRET: dummy_webhook_secret
       STRIPE_CURRENCY: eur
       STRIPE_MOCK_CHECKOUT: "false"

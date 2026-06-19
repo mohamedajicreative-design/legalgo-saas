@@ -64,8 +64,12 @@ export const useServicesStore = defineStore('services', {
     },
     async deleteService(id: number) {
       const api = useApi();
-      await api(`/admin/services/${id}`, { method: 'DELETE' });
-      this.services = this.services.filter((service) => service.id !== id);
+      const response = await api<ApiResponse<{ deleted?: boolean; deactivated?: boolean; message?: string }>>(
+        `/admin/services/${id}`,
+        { method: 'DELETE' },
+      );
+      await this.fetchAll(true);
+      return response.data;
     },
     async createPack(payload: Omit<Pack, 'id'>) {
       const api = useApi();
